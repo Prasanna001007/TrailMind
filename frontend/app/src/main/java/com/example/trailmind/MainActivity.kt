@@ -44,7 +44,17 @@ fun AppNavigator() {
     var currentScreen by remember { mutableStateOf("splash") }
     val context = LocalContext.current
     // Back from budget / trip screens returns to Home
-    BackHandler(enabled = currentScreen in listOf("budget", "trip_chat", "trip_wizard", "treks", "hotels")) {
+
+    // True when the current screen was opened from a chat card
+    var cameFromChat by remember { mutableStateOf(false) }
+    val goBack: () -> Unit = {
+        currentScreen = if (cameFromChat) "trip_chat" else "home"
+        cameFromChat = false
+    }
+    BackHandler(enabled = currentScreen in listOf("treks", "hotels", "trip_wizard")) { goBack() }
+
+    BackHandler(enabled = currentScreen in listOf("budget", "trip_chat")) {
+        cameFromChat = false
         currentScreen = "home"
     }
 
@@ -52,7 +62,6 @@ fun AppNavigator() {
     BackHandler(enabled = currentScreen == "register") {
         currentScreen = "login"
     }
-
     when (currentScreen) {
         "splash" -> SplashScreen(
             onSplashFinished = { currentScreen = "login" }
@@ -78,13 +87,14 @@ fun AppNavigator() {
             onStartAiChat = { currentScreen = "trip_chat" },
             onStartWizard = { currentScreen = "trip_wizard" },
             onCategoryClick = { route ->
+                cameFromChat = false
                 if (route == "treks" || route == "hotels") currentScreen = route
             },
             onPlaceClick = { _: com.example.trailmind.ui.home.PopularPlace -> }
         )
 
         "treks" -> RouteMapScreen(
-            onBack = { currentScreen = "home" }
+            onBack = goBack
         )
 
         "hotels" -> HotelsScreen()
@@ -97,20 +107,23 @@ fun AppNavigator() {
         "trip_chat" -> ChatScreen(
             onViewRoute = { city, dest ->
                 TripSelection.set(city, dest)
+                cameFromChat = true
                 currentScreen = "treks"
             },
             onSeeHotels = { dest ->
                 TripSelection.hotelsDestination = dest
+                cameFromChat = true
                 currentScreen = "hotels"
             },
-            onEditPlan = { inputs: com.example.trailmind.data.remote.dto.PlanInputs ->
+            onEditPlan = { inputs ->
                 TripSelection.prefill = inputs
+                cameFromChat = true
                 currentScreen = "trip_wizard"
             }
         )
 
         "trip_wizard" -> TripWizardScreen(
-            onBack = { currentScreen = "home" },
+            onBack = goBack,
             onGetDirections = { currentScreen = "treks" }
         )
     }

@@ -44,9 +44,10 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     // Scroll to the newest message
-    LaunchedEffect(messages.size, loading) {
-        val last = messages.size + (if (loading) 1 else 0) - 1
-        if (last >= 0) listState.animateScrollToItem(last)
+    val lastLength = messages.lastOrNull()?.text?.length ?: 0
+    LaunchedEffect(messages.size, loading, lastLength) {
+        val last = messages.size + (if (loading && messages.last().role == "user") 1 else 0) - 1
+        if (last >= 0) listState.scrollToItem(last)
     }
 
     Column(
@@ -84,6 +85,16 @@ fun ChatScreen(
                 }
             }
             // Tappable examples, only while the chat is new
+            // Shown while waiting for the first words of a reply
+            if (loading && messages.last().role == "user") {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = TrailBlue)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Thinking...", fontSize = 13.sp, color = Color(0xFF6B7280))
+                    }
+                }
+            }
             if (messages.size == 1) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,6 +1,7 @@
 package com.example.trailmind.ui.route
 
-
+import android.annotation.SuppressLint
+import android.location.LocationManager
 import androidx.compose.ui.draw.clipToBounds
 import android.graphics.DashPathEffect
 import kotlinx.coroutines.Dispatchers
@@ -128,6 +129,30 @@ fun nearbyLandmarks(legs: List<Leg>, places: List<RoutePoint>, ends: List<RouteP
         .take(8)
         .map { it.first }
 }
+
+// Rough box around Nepal. Not exact near the borders.
+fun insideNepal(lat: Double, lon: Double) = lat in 26.3..30.5 && lon in 80.0..88.3
+
+// Reads the phone's position once. Calls onResult(null) if there is no fix.
+@SuppressLint("MissingPermission")
+fun readLocation(context: Context, onResult: (android.location.Location?) -> Unit) {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .filter { lm.isProviderEnabled(it) }
+    if (providers.isEmpty()) { onResult(null); return }
+    val last = providers.mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+    if (last != null && System.currentTimeMillis() - last.time < 10 * 60 * 1000) {
+        onResult(last); return
+    }
+    lm.requestSingleUpdate(providers.first(), object : android.location.LocationListener {
+        override fun onLocationChanged(location: android.location.Location) { onResult(location) }
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) { onResult(last) }
+    }, android.os.Looper.getMainLooper())
+}
+
 private fun pinIcon(context: Context, label: String, colorHex: String, sizeDp: Int): android.graphics.drawable.Drawable {
     val density = context.resources.displayMetrics.density
     val px = (sizeDp * density).toInt()
@@ -216,12 +241,45 @@ fun RouteMapScreen(
     val destinationsError by viewModel.destinationsError.collectAsState()
     val state by viewModel.state.collectAsState()
 
+
+    val yourLocation = "Your location"
+    var myPoint by remember { mutableStateOf<RoutePoint?>(null) }
+    var locMessage by remember { mutableStateOf("") }
+
+    val locate: () -> Unit = {
+        locMessage = "Finding your location..."
+        readLocation(context) { loc ->
+            when {
+                loc == null -> {
+                    myPoint = null
+                    locMessage = "Could not get your location. Turn on GPS and try again, or choose a starting point from the list."
+                }
+                !insideNepal(loc.latitude, loc.longitude) -> {
+                    myPoint = null
+                    start = ""
+                    locMessage = "Your location appears to be outside Nepal. TrailMind currently covers routes within Nepal. Please choose a starting point from the list."
+                }
+                else -> {
+                    myPoint = RoutePoint(yourLocation, loc.latitude, loc.longitude, "City", 0)
+                    locMessage = ""
+                }
+            }
+        }
+    }
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) locate() else {
+            start = ""
+            locMessage = "Location permission is needed to use your location. You can choose a starting point from the list instead."
+        }
+    }
     val names = destinations.map { it.name }
-    val startNames = CityPoints.all.map { it.name } + names
+    val startNames = listOf(yourLocation) + CityPoints.all.map { it.name } + names
 
     // One place that decides: city start (local) or server route
     val runRoute: () -> Unit = {
-        val city = CityPoints.byName(start)
+        val city = if (start == yourLocation) myPoint else CityPoints.byName(start)
         if (city != null) {
             destinations.firstOrNull { it.name == end }?.let { viewModel.planFrom(city, it) }
         } else {
@@ -230,7 +288,7 @@ fun RouteMapScreen(
     }
     val isLoading = state is RouteUiState.Loading
     val success = state as? RouteUiState.Success
-    val canFind = start.isNotEmpty() && end.isNotEmpty() && start != end && !isLoading
+    val canFind = start.isNotEmpty() && end.isNotEmpty() && start != end && !isLoading && (start != yourLocation || myPoint != null)
     // Only the two places the user picked: no detour stops
     // Runs once the destination list has loaded, when the wizard filled both pickers
     // Start with no leftover route, unless the wizard filled both pickers
@@ -295,7 +353,17 @@ fun RouteMapScreen(
                     }
                 }
                 else -> {
-                    PointDropdown("Start", start, startNames, Icons.Default.MyLocation) { start = it; viewModel.reset() }
+                    PointDropdown("Start", start, startNames, Icons.Default.MyLocation) {
+                        start = it
+                        viewModel.reset()
+                        locMessage = ""
+                        if (it == yourLocation) {
+                            myPoint = null
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                                == PackageManager.PERMISSION_GRANTED
+                            ) locate() else locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     PointDropdown("Destination", end, names, Icons.Default.Flag) { end = it; viewModel.reset() }
                     Spacer(Modifier.height(12.dp))
@@ -322,6 +390,10 @@ fun RouteMapScreen(
                     if (start.isNotEmpty() && start == end) {
                         Spacer(Modifier.height(6.dp))
                         Text("Pick two different places.", fontSize = 12.sp, color = Color(0xFF6B7280))
+                    }
+                    if (locMessage.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(locMessage, fontSize = 12.sp, color = Color(0xFF6B7280))
                     }
                 }
             }
@@ -390,7 +462,7 @@ fun RouteMapScreen(
                             containerColor = if (tracking) Color(0xFFD32F2F) else Color(0xFF2E7D32)
                         )
                     ) {
-                        Text(if (tracking) "Stop" else "Start", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(if (tracking) "Stop" else "Track me", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (roadStatus == "Finding route...") {
